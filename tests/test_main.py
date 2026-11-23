@@ -49,6 +49,7 @@ def app():
         _app._deck.screen_size.return_value = None
         # play() returns True (connected) by default
         _app._display.play.return_value = True
+        _app._display.rotation_problems.return_value = []
         yield _app
 
 
@@ -431,6 +432,7 @@ class TestQuit:
         assert app._exit_code == 0
 
     def test_quit_button_on_deck_triggers_quit(self, app):
+        app._deck_connected = True
         with patch("src.main.load_config", return_value=_parse(_QUIT_CONFIG)):
             app._on_usb_mounted()
         with patch.object(app, "_quit") as mock_quit:
@@ -444,6 +446,48 @@ class TestQuit:
              patch("src.main.os.path.exists", return_value=True):
             app._on_deck_press(0)
         mock_quit.assert_not_called()
+
+    def _folder_mode(self, app, tmp_path):
+        (tmp_path / "Monitor 1" / "Videos").mkdir(parents=True)
+        (tmp_path / "Monitor 1" / "Videos" / "a.mp4").write_bytes(b"")
+        from src.config_loader import load_config
+        app._deck_connected = True
+        app._deck.key_count.return_value = 6
+        with patch("src.main.load_config", return_value=load_config(str(tmp_path))):
+            app._on_usb_mounted()
+
+    def test_folder_mode_quit_needs_second_press(self, app, tmp_path):
+        self._folder_mode(app, tmp_path)
+        with patch.object(app, "_quit") as mock_quit:
+            app._on_deck_press(5)
+            mock_quit.assert_not_called()
+            app._on_deck_press(5)
+            mock_quit.assert_called_once()
+        app._cancel_quit_confirm()
+
+    def test_folder_mode_quit_confirm_times_out(self, app, tmp_path):
+        self._folder_mode(app, tmp_path)
+        with patch.object(app, "_quit") as mock_quit:
+            app._on_deck_press(5)
+            app._cancel_quit_confirm()  # what the timer does after a few seconds
+            app._on_deck_press(5)
+            mock_quit.assert_not_called()
+        app._cancel_quit_confirm()
+
+    def test_folder_mode_quit_key_shows_confirm_prompt(self, app, tmp_path):
+        self._folder_mode(app, tmp_path)
+        with patch("src.main.render_button") as render:
+            app._on_deck_press(5)
+        assert render.call_args.kwargs["label"] == "QUIT?"
+        app._cancel_quit_confirm()
+
+    def test_rotation_problems_shown_after_usb_loads(self, app):
+        app._deck_connected = True
+        app._display.rotation_problems.return_value = ["Can't rotate monitor 2"]
+        with patch("src.main.load_config", return_value=_parse(_TWO_BUTTON_CONFIG)):
+            app._on_usb_mounted()
+        assert "Can't rotate monitor 2" in app._display.show_error.call_args[0][0]
+        app._cancel_transient_error()
 
 
 # ---------------------------------------------------------------------------
@@ -571,11 +615,11 @@ class TestPaging:
         from src.config_loader import load_config
         config = load_config(str(tmp_path))
         app._deck_connected = True
-        app._deck.key_count.return_value = 6  # Mini: 4 per page → 5 pages
+        app._deck.key_count.return_value = 6  # Mini: 3 per page (◀ ▶ QUIT) → 7 pages
         with patch("src.main.load_config", return_value=config):
             app._on_usb_mounted()
-        assert len(app._layout.pages) == 5
-        app._page = 4
+        assert len(app._layout.pages) == 7
+        app._page = 6
         app._deck.key_count.return_value = 32  # XL: 1 page
         app._on_deck_connected()
         assert app._page == 0

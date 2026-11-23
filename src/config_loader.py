@@ -47,6 +47,9 @@ class QuitConfig:
     style: ButtonStyle = field(default_factory=lambda: ButtonStyle(
         type="color", color="#CC0000", label="QUIT"
     ))
+    # Stream Deck key must be pressed twice (folder mode, where the key is
+    # placed automatically next to the page keys, so is easy to hit by mistake)
+    confirm: bool = False
 
 
 @dataclass
@@ -63,6 +66,7 @@ class DeckLayout:
     pages: List[Dict[int, ButtonConfig]]
     previous_key: Optional[int] = None  # on-screen paging keys; None if not shown
     next_key: Optional[int] = None
+    quit_key: Optional[int] = None  # Stream Deck key that quits; None if not shown
     warnings: List[str] = field(default_factory=list)
 
     def page_count(self) -> int:
@@ -135,9 +139,11 @@ class AppConfig:
             return DeckLayout(pages=[])
         n = len(self.auto_buttons)
         free = list(range(key_count))
-        prev_key = next_key = None
-        if n > key_count and not hardware_paging and key_count >= 3:
-            next_key = free.pop()  # the last two keys become ◀ ▶
+        prev_key = next_key = quit_key = None
+        if self.quit and key_count >= 2:
+            quit_key = free.pop()  # the last key quits, on every page
+        if n > len(free) and not hardware_paging and len(free) >= 3:
+            next_key = free.pop()  # the two keys before it become ◀ ▶
             prev_key = free.pop()
         pages: List[Dict[int, ButtonConfig]] = [
             dict(zip(free, self.auto_buttons[start:start + len(free)]))
@@ -147,7 +153,8 @@ class AppConfig:
         if len(pages) > 1 and prev_key is None and not hardware_paging:
             warnings.append("Not all videos fit on this Stream Deck.")
             pages = pages[:1]
-        return DeckLayout(pages=pages, previous_key=prev_key, next_key=next_key, warnings=warnings)
+        return DeckLayout(pages=pages, previous_key=prev_key, next_key=next_key,
+                          quit_key=quit_key, warnings=warnings)
 
     def _paging_keys(self, key_count: int):
         """On-screen page keys for an explicit config: as set, or the last two keys."""
@@ -161,6 +168,13 @@ class AppConfig:
         prev_key = next_key = None
         if key_count <= 0:
             return DeckLayout(pages=pages)
+        quit_key = self.quit.stream_deck_button if self.quit else None
+        if quit_key is not None and not 0 <= quit_key < key_count:
+            warnings.append(
+                f"Quit key {quit_key} won't show: this\n"
+                f"Stream Deck has {key_count} keys (0-{key_count - 1})."
+            )
+            quit_key = None
 
         if len(pages) > 1 and not hardware_paging:
             prev_key, next_key = self._paging_keys(key_count)
@@ -172,8 +186,7 @@ class AppConfig:
                 )
                 prev_key = next_key = None
             else:
-                quit_key = self.quit.stream_deck_button if self.quit else None
-                if quit_key in (prev_key, next_key):
+                if quit_key is not None and quit_key in (prev_key, next_key):
                     warnings.append(
                         f"Quit and a page key are both on key {quit_key}.\n"
                         "Check \"paging\" in config.json."
@@ -196,7 +209,8 @@ class AppConfig:
                     f"{where} {nums} won't show: this\n"
                     f"Stream Deck has {key_count} keys (0-{key_count - 1})."
                 )
-        return DeckLayout(pages=pages, previous_key=prev_key, next_key=next_key, warnings=warnings)
+        return DeckLayout(pages=pages, previous_key=prev_key, next_key=next_key,
+                          quit_key=quit_key, warnings=warnings)
 
 
 def load_config(usb_root: str) -> AppConfig:
@@ -249,7 +263,8 @@ def _load_folders(usb_root: str) -> AppConfig:
         lines = "\n".join(shown) + (f"\n...and {more} more" if more > 0 else "")
         warnings.append(f"Pictures with no matching video:\n{lines}\n\nCheck the file names match.")
 
-    return AppConfig(auto_buttons=buttons, warnings=warnings)
+    # Quit is the last key on every page (see AppConfig._auto_layout)
+    return AppConfig(auto_buttons=buttons, quit=QuitConfig(confirm=True), warnings=warnings)
 
 
 # ----------------------------------------------------------------------

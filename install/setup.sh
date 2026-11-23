@@ -28,6 +28,7 @@ apt-get install -y \
     mpv \
     ffmpeg \
     labwc \
+    wlr-randr \
     greetd \
     udisks2 \
     polkitd \

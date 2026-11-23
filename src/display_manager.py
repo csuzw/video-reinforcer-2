@@ -3,7 +3,8 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional
 
-from .hardware import Monitor, is_output_connected, resolve_monitors
+from . import screen_rotation
+from .hardware import Monitor, is_output_connected, load_overrides, resolve_monitors
 from .video_player import VideoPlayer
 
 log = logging.getLogger(__name__)
@@ -24,20 +25,37 @@ def _detect_connected_monitors(monitors: Dict[int, Monitor]) -> List[int]:
 
 
 class DisplayManager:
-    def __init__(self, on_player_error: Callable[[int, str], None]):
+    def __init__(
+        self,
+        on_player_error: Callable[[int, str], None],
+        on_warning: Optional[Callable[[str], None]] = None,
+    ):
         self._on_player_error = on_player_error
+        self._on_warning = on_warning  # problems that don't stop playback (rotation)
         self._monitors: Dict[int, Monitor] = {}
         self._players: Dict[int, VideoPlayer] = {}
         self._lock = threading.Lock()
         self._playing_monitor: Optional[int] = None
         self._running = False
+        # Rotation per monitor, and problems with it to show on screen
+        self._rotations: Dict[int, Optional[str]] = {}
+        self._rotation_setting_problems: Dict[int, List[str]] = {}
+        self._rotation_problems: Dict[int, List[str]] = {}
 
     def start(self):
         self._monitors = resolve_monitors()
+        overrides = load_overrides()
         for m in self._monitors.values():
             log.info("Monitor %d -> output %s, audio %s", m.index, m.output, m.audio_device or "default")
+            rotation, problems = screen_rotation.resolve(m.index, m.output, overrides)
+            self._rotations[m.index] = rotation
+            self._rotation_setting_problems[m.index] = problems
         connected = _detect_connected_monitors(self._monitors)
         log.info("Connected monitors: %s", connected)
+
+        # Rotate before mpv starts, so it goes fullscreen at the final size.
+        for i in connected:
+            self._rotate(i)
 
         with self._lock:
             self._players = {i: self._new_player(i) for i in connected}
@@ -83,6 +101,28 @@ class DisplayManager:
     @property
     def playing_monitor(self) -> Optional[int]:
         return self._playing_monitor
+
+    # ------------------------------------------------------------------
+    # Rotation
+    # ------------------------------------------------------------------
+
+    def rotation_problems(self) -> List[str]:
+        """Current rotation problems on connected monitors, to show on screen."""
+        with self._lock:
+            connected = set(self._players)
+        return [p for idx in sorted(self._rotation_problems) if idx in connected
+                for p in self._rotation_problems[idx]]
+
+    def _rotate(self, monitor: int) -> List[str]:
+        """Apply the monitor's rotation (labwc forgets it when a monitor is
+        unplugged). Returns problems to show on screen."""
+        m = self._monitors.get(monitor)
+        if m is None:
+            return []
+        problems = list(self._rotation_setting_problems.get(monitor, []))
+        problems += screen_rotation.apply(monitor, m.output, self._rotations.get(monitor))
+        self._rotation_problems[monitor] = problems
+        return problems
 
     # ------------------------------------------------------------------
     # Error screens
@@ -171,10 +211,13 @@ class DisplayManager:
                         # Brief pause lets the compositor register the new output
                         # before mpv asks to go fullscreen on it.
                         time.sleep(2)
+                        problems = self._rotate(monitor_idx)
                         player = self._new_player(monitor_idx)
                         player.start()
                         with self._lock:
                             self._players[monitor_idx] = player
+                        if problems and self._on_warning:
+                            self._on_warning("\n\n".join(problems))
 
     def _stop_all_players(self):
         with self._lock:

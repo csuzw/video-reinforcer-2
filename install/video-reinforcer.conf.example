@@ -14,3 +14,11 @@
 #   mpv --audio-device=help
 #MONITOR_1_AUDIO=alsa/plughw:CARD=vc4hdmi0,DEV=0
 #MONITOR_2_AUDIO=alsa/plughw:CARD=vc4hdmi1,DEV=0
+#
+# Rotation, for a monitor mounted on its side (portrait) or upside down:
+# 0, 90, 180 or 270. 90 and 270 are the two portrait ways round: if the
+# picture comes out upside down, use the other one. Without this, the
+# rotation chosen in the Raspberry Pi desktop's Screen Configuration is used;
+# a setting here always wins.
+#MONITOR_1_ROTATION=90
+#MONITOR_2_ROTATION=270

@@ -15,6 +15,8 @@ from .usb_monitor import USBMonitor
 log = logging.getLogger(__name__)
 
 _TRANSIENT_ERROR_DURATION = 4.0  # seconds before auto-clearing a transient error
+_QUIT_CONFIRM_DURATION = 3.0  # seconds to press a confirm-quit key a second time
+_QUIT_CONFIRM_COLOR = "#E0A000"
 
 # Keyboard keys that change page (when not used by a button in config.json)
 _PREVIOUS_PAGE_KEYS = ("pageup",)
@@ -61,7 +63,10 @@ class App:
         self._deck_connected = False
         self._transient_timer: Optional[threading.Timer] = None
 
-        self._display = DisplayManager(on_player_error=self._on_player_error)
+        self._display = DisplayManager(
+            on_player_error=self._on_player_error,
+            on_warning=self._show_transient_error,
+        )
         self._deck = DeckManager(
             on_button_press=self._on_deck_press,
             on_connected=self._on_deck_connected,
@@ -75,6 +80,7 @@ class App:
         )
         self._stop = threading.Event()
         self._exit_code = 0
+        self._quit_confirm_timer: Optional[threading.Timer] = None
 
     def run(self) -> int:
         log.info("Video Reinforcer starting")
@@ -117,7 +123,9 @@ class App:
         warnings = self._relayout()
         source = "folders" if config.auto_buttons else "config.json"
         log.info("Config loaded from %s — %d button(s)", source, len(config.all_buttons()))
-        self._show_warnings(config.warnings + warnings)
+        # Rotation problems are shown here too: at startup they'd be hidden
+        # under the "No USB stick" message.
+        self._show_warnings(config.warnings + warnings + self._display.rotation_problems())
 
     def _on_usb_unmounted(self):
         log.info("USB removed")
@@ -169,8 +177,8 @@ class App:
     def _on_deck_press(self, key: int):
         if not self._config:
             return
-        if self._config.quit and self._config.quit.stream_deck_button == key:
-            self._quit()
+        if self._config.quit and key == self._layout.quit_key:
+            self._on_quit_key()
             return
         if key == self._layout.previous_key:
             self._change_page(-1)
@@ -336,8 +344,17 @@ class App:
                 text = f"Page {page} of {count}" if count > 1 else ""
                 self._deck.set_screen_image(render_screen_text(screen, text))
 
-        quit_cfg = self._config.quit
-        if quit_cfg and quit_cfg.stream_deck_button is not None:
+        self._draw_quit_key(size)
+
+    def _draw_quit_key(self, size=None):
+        quit_cfg = self._config.quit if self._config else None
+        key = self._layout.quit_key
+        if not quit_cfg or key is None:
+            return
+        size = size or self._deck.key_image_size()
+        if self._quit_confirm_timer:
+            img = render_button(size=size, style_type="color", color=_QUIT_CONFIRM_COLOR, label="QUIT?")
+        else:
             img = render_button(
                 size=size,
                 style_type=quit_cfg.style.type,
@@ -345,7 +362,7 @@ class App:
                 image_path=None,
                 label=quit_cfg.style.label,
             )
-            self._deck.set_key_image(quit_cfg.stream_deck_button, img)
+        self._deck.set_key_image(key, img)
 
     def _draw_button_key(self, key: int, btn: ButtonConfig, size):
         """Draw one video button's key, with a border if it is the one playing."""
@@ -366,6 +383,27 @@ class App:
     # Quit
     # ------------------------------------------------------------------
 
+    def _on_quit_key(self):
+        """Stream Deck quit key. With confirm (folder mode) the first press
+        turns the key into "QUIT?" for a few seconds; a second press quits."""
+        if not self._config or not self._config.quit:
+            return
+        if not self._config.quit.confirm or self._quit_confirm_timer:
+            self._quit()
+            return
+        timer = threading.Timer(_QUIT_CONFIRM_DURATION, self._cancel_quit_confirm)
+        timer.daemon = True
+        self._quit_confirm_timer = timer
+        timer.start()
+        log.info("Quit key pressed once — press again to quit")
+        self._draw_quit_key()
+
+    def _cancel_quit_confirm(self):
+        timer, self._quit_confirm_timer = self._quit_confirm_timer, None
+        if timer:
+            timer.cancel()
+            self._draw_quit_key()
+
     def _quit(self):
         # The session script (install/vr-session) sees EXIT_QUIT and hands
         # the screen over to the desktop, or a login prompt if there is none.
@@ -380,6 +418,8 @@ class App:
     def _shutdown(self):
         log.info("Shutting down")
         self._cancel_transient_error()
+        if self._quit_confirm_timer:
+            self._quit_confirm_timer.cancel()
         self._keyboard.stop()
         self._usb.stop()
         self._display.shutdown()

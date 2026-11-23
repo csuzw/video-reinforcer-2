@@ -85,7 +85,9 @@ If the stick has a `config.json` at its root, that's used and the folders are ig
 
 A picture that doesn't match any video, usually because of a typo like `Elefant.png`, shows a 4-second message naming the file.
 
-Folder mode needs a Stream Deck: there are no keyboard keys and no quit button. To get out of the kiosk, see [Getting back to the desktop or a shell](#getting-back-to-the-desktop-or-a-shell).
+Folder mode needs a Stream Deck: there are no keyboard keys.
+
+**Quit:** the last key on every page is a red **QUIT** key. To stop it being pressed by accident, the first press turns it amber and changes it to **QUIT?**. Press it again within 3 seconds to quit to the desktop (see [Getting back to the desktop or a shell](#getting-back-to-the-desktop-or-a-shell)). Otherwise it turns back to QUIT.
 
 ### config.json
 
@@ -113,7 +115,7 @@ When there are more buttons than fit on the Stream Deck, they're split over page
 
 Paging wraps round: ▶ on the last page goes to the first. A video keeps playing when you change page. Its red border shows whenever you're on its page, and pressing any other video's key switches to that video as usual.
 
-In folder mode the pages are made automatically to fit whichever Stream Deck is plugged in. With a 6-key Mini, the last two keys become ◀ ▶, so there are 4 videos per page. A Neo uses its touch buttons instead, so all 8 keys show videos. In `config.json` you lay out the pages yourself (see [`pages`](#pages-optional)).
+In folder mode the pages are made automatically to fit whichever Stream Deck is plugged in. The last key is always QUIT. With a 6-key Mini, the two keys before it become ◀ ▶, so there are 3 videos per page. A Neo uses its touch buttons instead, so 7 of its 8 keys show videos. In `config.json` you lay out the pages yourself (see [`pages`](#pages-optional)).
 
 ---
 
@@ -269,6 +271,21 @@ MONITOR_2_AUDIO=alsa/plughw:CARD=vc4hdmi1,DEV=0
 
 Output names are the DRM connector names, listed by `ls /sys/class/drm/` (e.g. `card1-HDMI-A-1` → `HDMI-A-1`). If you only change the output, the audio follows it automatically on a Pi.
 
+### Portrait or upside-down monitors
+
+A monitor mounted on its side or upside down can be rotated. Everything on it turns: videos and error messages. There are two ways to set this:
+
+- **From the Raspberry Pi desktop:** quit to the desktop, set the rotation in **Screen Configuration** (Preferences menu), and reboot. The kiosk uses the same rotation. It reads it from the desktop's own settings: `~/.config/kanshi/config` on current Raspberry Pi OS, or `~/.config/wayfire.ini` on older versions. The rotation is matched to each HDMI port separately, so it still works when only some monitors are plugged in.
+- **In `video-reinforcer.conf`:** this always takes priority over the desktop setting.
+
+  ```ini
+  # 0, 90, 180 or 270. 90 and 270 are the two portrait ways round:
+  # if the picture comes out upside down, use the other one.
+  MONITOR_2_ROTATION=90
+  ```
+
+The rotation is applied when the app starts, and again whenever that monitor is plugged back in. A landscape video on a portrait monitor plays at full width, with black bars above and below.
+
 ---
 
 ## Installation
@@ -353,7 +370,7 @@ No app update needed. Edit the files on the USB stick on any PC, then plug it ba
 
 ### Via the quit button
 
-If a quit button is configured in `config.json`, pressing it stops the app cleanly and starts the normal desktop as the kiosk user. On a system with no desktop you get a text login prompt instead. The kiosk starts again at the next reboot.
+In folder mode, press the last Stream Deck key (QUIT) twice. With `config.json`, a quit button is there only if one is configured. Quitting stops the app cleanly and starts the normal desktop as the kiosk user. On a system with no desktop you get a text login prompt instead. The kiosk starts again at the next reboot.
 
 ### From a keyboard
 
@@ -405,6 +422,7 @@ Every error state is shown on screen in plain English. The app recovers automati
 | Button pressed for disconnected monitor | 4-second error, then clears | Check cables or fix `config.json` |
 | Video file missing or unplayable | 4-second error, then clears | Check files on USB stick |
 | Monitor unplugged while running | Error on remaining monitors | Reconnect monitor |
+| Monitor rotation can't be applied, or its setting isn't valid | 4-second message when the USB stick loads or the monitor is plugged in; the monitor stays unrotated | Fix `MONITOR_n_ROTATION` (or Screen Configuration on the desktop) and reboot; re-run setup if it says `wlr-randr` is missing |
 | Stream Deck not connected (and some button or quit has no keyboard `key`) | Error on all monitors listing the actions with no keyboard key | Connect the Stream Deck — buttons relight automatically — or add a `key` to each listed action in `config.json` |
 
 ---

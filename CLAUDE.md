@@ -48,6 +48,7 @@ config_loader.py     — parses + validates config.json (or folder mode); lays b
 folder_scanner.py    — no config.json: finds Monitor N/Videos + Pictures on the USB stick
 usb_monitor.py       — pyudev watcher; mounts the USB stick via udisks2 (udisksctl)
 hardware.py          — detects monitor outputs and audio devices; overrides file
+screen_rotation.py   — monitor rotation: overrides file, else desktop kanshi/wayfire.ini; applied via wlr-randr
 video_player.py      — one persistent mpv process per monitor (--fs-screen-name); IPC + watchdog
 display_manager.py   — coordinates video players; detects monitor connect/disconnect
 deck_manager.py      — Stream Deck input + USB hotplug detection; reconnects automatically

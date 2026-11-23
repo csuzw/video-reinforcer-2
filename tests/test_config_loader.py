@@ -383,6 +383,18 @@ class TestExplicitLayout:
         layout = config.layout(15, False)
         assert any("20" in w and "15 keys" in w for w in layout.warnings)
 
+    def test_quit_key_from_config(self):
+        config = _parse({"buttons": {"0": {"video": "a.mp4"}}, "quit": {"stream_deck_button": 5}})
+        layout = config.layout(15, False)
+        assert layout.quit_key == 5
+        assert config.quit.confirm is False
+
+    def test_quit_key_beyond_deck_warned(self):
+        config = _parse({"buttons": {"0": {"video": "a.mp4"}}, "quit": {"stream_deck_button": 14}})
+        layout = config.layout(6, False)
+        assert layout.quit_key is None
+        assert any("Quit key 14" in w for w in layout.warnings)
+
     def test_no_deck_keeps_all_pages(self):
         layout = _parse(_TWO_PAGES).layout(0, False)
         assert len(layout.pages) == 2
@@ -452,16 +464,23 @@ class TestAutoLayout:
         _touch(tmp_path, *[f"Monitor 1/Videos/{i:02d}.mp4" for i in range(n)])
         return load_config(str(tmp_path))
 
+    def test_last_key_quits(self, tmp_path):
+        layout = self._config(tmp_path, 5).layout(6, False)
+        assert layout.quit_key == 5
+        assert sorted(layout.pages[0]) == [0, 1, 2, 3, 4]
+
+    def test_folder_mode_quit_needs_confirming(self, tmp_path):
+        assert self._config(tmp_path, 1).quit.confirm is True
+
     def test_fits_on_one_page_without_paging_keys(self, tmp_path):
-        layout = self._config(tmp_path, 6).layout(6, False)
+        layout = self._config(tmp_path, 5).layout(6, False)
         assert len(layout.pages) == 1
-        assert sorted(layout.pages[0]) == [0, 1, 2, 3, 4, 5]
         assert layout.previous_key is None
 
-    def test_overflow_reserves_last_two_keys(self, tmp_path):
-        layout = self._config(tmp_path, 7).layout(6, False)  # Mini: 4 videos per page
-        assert (layout.previous_key, layout.next_key) == (4, 5)
-        assert [sorted(p) for p in layout.pages] == [[0, 1, 2, 3], [0, 1, 2]]
+    def test_overflow_reserves_two_keys_before_quit(self, tmp_path):
+        layout = self._config(tmp_path, 6).layout(6, False)  # Mini: 3 videos per page
+        assert (layout.previous_key, layout.next_key, layout.quit_key) == (3, 4, 5)
+        assert [sorted(p) for p in layout.pages] == [[0, 1, 2], [0, 1, 2]]
 
     def test_order_preserved_across_pages(self, tmp_path):
         config = self._config(tmp_path, 7)
@@ -469,10 +488,13 @@ class TestAutoLayout:
         flat = [btn for page in layout.pages for _, btn in sorted(page.items())]
         assert flat == config.auto_buttons
 
-    def test_hardware_paging_uses_every_key(self, tmp_path):
+    def test_hardware_paging_uses_every_other_key(self, tmp_path):
         layout = self._config(tmp_path, 9).layout(8, True)  # Neo
         assert layout.previous_key is None
-        assert [len(p) for p in layout.pages] == [8, 1]
+        assert layout.quit_key == 7
+        assert [len(p) for p in layout.pages] == [7, 2]
 
     def test_no_deck_has_no_pages(self, tmp_path):
-        assert self._config(tmp_path, 3).layout(0, False).pages == []
+        layout = self._config(tmp_path, 3).layout(0, False)
+        assert layout.pages == []
+        assert layout.quit_key is None

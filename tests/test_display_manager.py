@@ -5,6 +5,14 @@ import pytest
 from src.display_manager import DisplayManager
 
 
+@pytest.fixture(autouse=True)
+def _no_real_rotation():
+    """Never read the real desktop settings or run wlr-randr in tests."""
+    with patch("src.display_manager.screen_rotation.resolve", return_value=(None, [])), \
+         patch("src.display_manager.screen_rotation.apply", return_value=[]):
+        yield
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -214,3 +222,59 @@ class TestPlayerError:
         dm._handle_player_error(2, "Monitor 2 lost")  # monitor 2 errored, but 1 was playing
 
         assert dm.playing_monitor == 1
+
+
+# ---------------------------------------------------------------------------
+# Rotation
+# ---------------------------------------------------------------------------
+
+from src.hardware import Monitor
+
+_MONITORS = {
+    1: Monitor(index=1, output="HDMI-A-1", audio_device=None),
+    2: Monitor(index=2, output="HDMI-A-2", audio_device=None),
+}
+
+
+class TestRotation:
+    def _start(self, connected, rotations, apply_result=()):
+        """Start with mocked monitors. Returns (dm, apply mock, event log)."""
+        events = []
+        apply = MagicMock(side_effect=lambda i, out, t: events.append(("rotate", i, t)) or list(apply_result))
+        vp = MagicMock(side_effect=lambda i, **kw: MagicMock(
+            start=MagicMock(side_effect=lambda: events.append(("player", i)))))
+        with patch("src.display_manager.resolve_monitors", return_value=dict(_MONITORS)), \
+             patch("src.display_manager.load_overrides", return_value={}), \
+             patch("src.display_manager.screen_rotation.resolve",
+                   side_effect=lambda i, out, ov: rotations.get(i, (None, []))), \
+             patch("src.display_manager.screen_rotation.apply", apply), \
+             patch("src.display_manager._detect_connected_monitors", return_value=connected), \
+             patch("src.display_manager.VideoPlayer", vp), \
+             patch("src.display_manager.threading.Thread"):
+            dm = DisplayManager(on_player_error=MagicMock())
+            dm.start()
+        return dm, apply, events
+
+    def test_rotates_connected_monitors_before_players_start(self):
+        _, _, events = self._start([1, 2], {2: ("90", [])})
+        assert events.index(("rotate", 2, "90")) < events.index(("player", 1))
+        assert ("rotate", 1, None) in events
+
+    def test_disconnected_monitor_not_rotated(self):
+        _, apply, _ = self._start([1], {2: ("90", [])})
+        assert [c.args[0] for c in apply.call_args_list] == [1]
+
+    def test_problems_reported_for_connected_monitors(self):
+        dm, _, _ = self._start([1, 2], {1: (None, ["bad setting"])}, apply_result=["no wlr-randr"])
+        assert dm.rotation_problems() == ["bad setting", "no wlr-randr", "no wlr-randr"]
+
+    def test_problems_forgotten_when_monitor_unplugged(self):
+        dm, _, _ = self._start([1, 2], {2: (None, ["bad setting"])})
+        dm._players.pop(2)
+        assert dm.rotation_problems() == []
+
+    def test_rotate_reapplies_after_reconnect(self):
+        dm, apply, _ = self._start([1], {1: ("270", [])})
+        with patch("src.display_manager.screen_rotation.apply", return_value=[]) as again:
+            dm._rotate(1)
+        again.assert_called_once_with(1, "HDMI-A-1", "270")
